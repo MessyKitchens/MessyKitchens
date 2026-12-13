@@ -58,32 +58,50 @@ a portable pose head; it runs on CPU and drives the tests and the CPU demo.
 
 ## Release status
 
-_Last updated: September 28, 2026._
+_Last updated: December 13, 2026._ We plan to open-source all of MessyKitchens,
+including the synthetic dataset. An item is ticked only when its code or data,
+configuration, license, and public download location are all available.
+[docs/OPEN_SOURCE_PROGRESS.md](docs/OPEN_SOURCE_PROGRESS.md) details every item.
 
-**Data and model weights**
+**Released**
 
-- [x] Release the MessyKitchens-Real benchmark data.
-- [x] Include small MOD demo weights.
-- [ ] Release the pretrained MOD paper checkpoint.
-- [ ] Release the MessyKitchens-Synthetic dataset.
-- [ ] Release MOD-ready benchmark masks and split manifests.
+- [x] MessyKitchens-Real benchmark: RGB views, object models, scene meshes,
+  and object poses ([Hugging Face](https://huggingface.co/datasets/MessyKitchens/MessyKitchens)).
+- [x] MOD network, SAM3D preparation, training-GT registration, training,
+  inference, mesh export, and aligned-geometry metrics.
+- [x] Preparation, training, and inference demos with two small workflow
+  checkpoints, which are **not** the paper model ([details](#bundled-checkpoints)).
+- [x] Step-by-step instructions for [preparation with training GT](#prepare-with-training-gt).
 
-**MOD preparation, training, inference, and evaluation**
+**To do: data**
 
-- [x] Include the MOD network, preparation, training, inference, and aligned-geometry evaluation code.
-- [x] Support latent extraction and training-GT registration from supplied geometry.
-- [x] Provide preparation, training, and inference demos.
-- [ ] Release physical/contact metrics and the paper-exact evaluation protocol.
+- [ ] Release the full MessyKitchens-Synthetic dataset (GSO easy, medium, and
+  hard scenes): RGB views, instance masks, GT scene meshes with one node per
+  object, object maps, and MOD training targets.
+- [ ] Release instance masks and MOD-ready manifests for MessyKitchens-Real.
+- [ ] Document the MessyKitchens-Real world frame (origin and up axis), length
+  unit, and per-image camera intrinsics and extrinsics
+  ([#2](https://github.com/MessyKitchens/MessyKitchens/issues/2)).
+- [ ] Release the paper's training and evaluation split manifests.
 
-**Synthetic generation and real-data annotation**
+**To do: models and training**
 
-- [ ] Release the Blender synthetic-data generation pipeline.
-- [ ] Release the real-data acquisition and annotation pipeline, including object-to-scene registration.
+- [ ] Release the paper MOD checkpoint on Hugging Face with a model card,
+  license, and SHA256 ([#1](https://github.com/MessyKitchens/MessyKitchens/issues/1)).
+- [ ] Verify that the released training path (split, configuration, objective,
+  and schedule) reproduces the paper checkpoint.
 
-The bundled weights exercise the workflow; they are not the checkpoint used
-for the paper. The full paper training split, selected checkpoint, complete
-evaluator, and synthetic generation pipeline remain separate release items;
-[docs/OPEN_SOURCE_PROGRESS.md](docs/OPEN_SOURCE_PROGRESS.md) tracks them.
+**To do: evaluation**
+
+- [ ] Make the paper evaluator (Sim(3) alignment, IoU, Chamfer distance,
+  F-score) runnable from a clean clone.
+- [ ] Release the physical metrics: contact, penetration, and stability.
+
+**To do: data pipelines**
+
+- [ ] Release the Blender pipeline that generates MessyKitchens-Synthetic.
+- [ ] Release the real-data capture protocol and the object-to-scene
+  registration code.
 
 ## Repository layout
 
@@ -125,9 +143,9 @@ Preparation consumes **raw RGB and masks** and writes a fresh cache under
 `outputs/`. The bundled historical cache makes training and inference runnable
 independently. Its targets match its own canonical meshes: do not attach those
 targets to a newly extracted cache. To train from fresh preparation, supply the
-matching original GT geometry and regenerate targets as described in
-[section 2](#optional-generate-targets-matched-to-fresh-preparation). The raw
-bundle does not include that GT scene or its object map.
+matching GT scene and regenerate targets as described in
+[Prepare with training GT](#prepare-with-training-gt). The raw bundle does not
+include that GT scene or its object map.
 
 ## Quick start on CPU
 
@@ -211,13 +229,32 @@ pose-decoder gradients; it does not edit the external SAM3D source files. See
 
 ## 2. Prepare features from RGB and masks
 
+`scripts/prepare.sh` runs SAM3D once per object and writes the MOD cache. Pass
+the SAM3D checkout and its `pipeline.yaml` explicitly:
+
 ```bash
+# Optional: pick the GPU first, if allocated to you, e.g. export CUDA_VISIBLE_DEVICES=1.
 # For other data, replace --data-json with your raw manifest.
 bash scripts/prepare.sh \
   --data-json assets/demo/real/raw/input.json \
   --output-dir outputs/demo/prepared \
-  --seed 42
+  --seed 42 \
+  --sam3d-root "${SAM3D_ROOT}" \
+  --sam3d-config "${SAM3D_PIPELINE_CONFIG}"
 ```
+
+If you have `assets/demo/real/raw_hard_8/input.json`, substitute it for the
+bundled input above. This directory and `assets/demo/real/concave_hard_train_6/`
+are examples of local data and are not included in this repository.
+
+Without the two `--sam3d-*` flags, the script uses `SAM3D_ROOT` and
+`SAM3D_PIPELINE_CONFIG`. With no root at all it only looks at
+`external/sam-3d-objects` and `../sam-3d-objects`; with no config it only looks
+for `pipeline.yaml` under the root's `checkpoints/hf-download/checkpoints/`,
+`checkpoints/hf/checkpoints/`, or `checkpoints/hf/`. Any other layout needs the
+flags, for example
+`--sam3d-root ../sam3d-objects --sam3d-config ../sam3d-objects/checkpoints/hf/pipeline.yaml`.
+SAM3D runs with `SAM3D_PYTHON`, or with the active conda environment's Python.
 
 This runs SAM3D separately for each foreground object. Successful scenes write
 `tokens/obj_*.npz`, image conditioning, `local_meshes/`, decoded baseline poses,
@@ -242,7 +279,8 @@ bash scripts/demo.sh prepare \
 # Append --dry-run to inspect the selected command without loading models.
 ```
 
-For another dataset, create a JSON list like this. File paths are relative to
+For another dataset, keep its files under `data/` (ignored by Git) rather than
+`assets/demo/`, and create a JSON list like this. File paths are relative to
 **the manifest's directory**, and each `id` must identify a unique view:
 
 ```json
@@ -266,16 +304,17 @@ scale `[sx,sy,sz]` in the matching decoded SAM3D frame. The public benchmark's
 world-matrix `poses.json` is not accepted as a direct substitute. The complete
 manifest schema is documented in [docs/DATA.md](docs/DATA.md).
 
-### Optional: generate targets matched to fresh preparation
+### Prepare with training GT
 
-This stage additionally requires the original matching GT scene with a
-separate mesh-bearing node for each object, an explicit object correspondence,
-and the external GAPs `mshalign` executable. A merged mesh or RGB/masks alone
-cannot supply these correspondences. The original matching GT files are not
-bundled; the following command becomes runnable once they are provided at the
-indicated demo-relative paths.
+Supervised training needs targets registered to the meshes that **your** SAM3D
+run produced. `--generate-training-gt` computes them during preparation with
+GAPs `mshalign`. For every view you need the matching GT scene as a GLB with one
+mesh-bearing node per object, plus an explicit map from mask objects to those
+nodes; a merged mesh or the RGB and masks alone cannot supply it. The demo's
+GT scene is not bundled, so the steps below use your own data.
 
-Build GAPs on Ubuntu, if it is not already available:
+**Step 1. Get GAPs `mshalign`.** Build it on Ubuntu if it is not already
+available:
 
 ```bash
 sudo apt-get install build-essential git mesa-common-dev libglu1-mesa-dev \
@@ -290,42 +329,117 @@ test -x "${GAPS_MSHALIGN}"
 ```
 
 The commands follow the [pinned GAPs build files](https://github.com/tomfunkhouser/gaps/tree/f78eb23e4b44378af1472c17a65d74b2c4e63c66).
-This identifies inspected source, not the paper's historical binary. For this
-four-object demo, `gt_object_map.json` must map all IDs `"0"`, `"1"`, `"2"`,
-`"3"` to the exact distinct nodes in `scene.glb`. Inspect the supplied scene's
-node names with:
+This identifies inspected source, not the paper's historical binary.
+
+**Step 2. Inspect the GT scene before writing the map.** List its
+mesh-bearing nodes:
 
 ```bash
-# Replace scene.glb with your matching raw GT scene.
-python -c 'import trimesh; s=trimesh.load("assets/demo/real/raw/scene.glb", force="scene", process=False); print(list(s.graph.nodes_geometry))'
+# Replace the path with your GT scene.
+python - data/my_scenes/gt/scene_001.glb <<'PY'
+import sys
+import trimesh
+scene = trimesh.load(sys.argv[1], force="scene", process=False)
+for node in scene.graph.nodes_geometry:
+    transform, geometry = scene.graph[node]
+    mesh = scene.geometry[geometry].copy()
+    mesh.apply_transform(transform)
+    print(f"{node!r}: faces={len(mesh.faces)} "
+          f"center={mesh.bounds.mean(0).round(3)} size={mesh.extents.round(3)}")
+PY
 ```
 
-Do not infer the mapping from node order. Verify which node each mask depicts.
-For example, `{"0": "cup_node", "1": "plate_node"}` illustrates the format;
-it is not a valid complete mapping for this four-object demo.
+Then open the GLB in a mesh viewer, for example Blender, and decide which node
+each mask label shows. Mask label `k` is object ID `k-1`. Never assume that node
+order follows label order: preparation does not guess the correspondence.
+
+**Step 3. Add the GT fields to each record of the raw manifest.**
+
+```json
+[
+  {
+    "id": "scene_001_view_00",
+    "scene_id": "scene_001",
+    "image_path": "images/view_00.png",
+    "instance_mask_path": "masks/view_00.png",
+    "mesh_path": "gt/scene_001.glb",
+    "gt_object_map": {"0": "cup_node", "1": "plate_node", "2": "pan_node"}
+  }
+]
+```
+
+- `mesh_path` is the GT scene GLB, relative to the manifest like the other paths.
+- `gt_object_map` maps every object ID present in the mask, written as a
+  string, to one node name from step 2. Every object needs an entry, and no
+  node may appear twice. The names above are placeholders.
+- `prepare.sh` reads the map only from inside each record. You can keep a
+  separate `gt_map.json` while you check the mapping, but paste its content
+  into the record.
+- Each view is its own record. Views of one scene share `mesh_path`; give each
+  record the map that matches its own mask labels.
+
+**Step 4. Run preparation with GT.**
 
 ```bash
-# Supply the matching raw scene and verified object map at these paths.
-# For another single scene, replace --data-json and both --gt-* input paths.
+# Use GAPS_MSHALIGN from step 1 or pass --gaps-binary.
+bash scripts/prepare.sh \
+  --data-json data/my_scenes/input.json \
+  --output-dir outputs/prepared-with-gt \
+  --seed 42 \
+  --sam3d-root "${SAM3D_ROOT}" \
+  --sam3d-config "${SAM3D_PIPELINE_CONFIG}" \
+  --generate-training-gt
+```
+
+This runs SAM3D as above, then registers the GT scene and each GT object to the
+prepared meshes; `--gt-timeout` sets the limit per alignment call (default
+120 s). Each prepared view gets a `target_poses.json` in the SAM3D prediction
+frame, and `outputs/prepared-with-gt/prepared_data.json` points
+`target_poses_path` at it, ready for [training](#3-train-and-resume-mod).
+Missing nodes, failed or nonconverged alignments, and invalid transforms fail
+the scene. Check `prepare_manifest.json`, read the registration diagnostics in
+each target file, and look at the registered meshes before training on them
+([section 5](#5-compute-geometry-metrics) shows how to export target poses as
+meshes).
+
+To add GT to a cache you prepared earlier, rerun the same command with the same
+`--output-dir` plus `--allow-legacy-pickle`, without `--overwrite`; SAM3D
+features are reused rather than extracted again.
+
+For a local six-object example, substitute
+`--data-json assets/demo/real/concave_hard_train_6/input.json` and
+`--output-dir outputs/demo/prepared_concave_hard_train_6` in step 4.
+Include all six object IDs if all six labels are visible.
+
+#### Alternative for one record with a separate map
+
+If your raw manifest has **exactly one record**, you can skip editing it in
+step 3. After inspecting the GLB, save the mapping alone in
+`data/my_scenes/gt_map.json`. Replace these example node names and IDs with
+the ones you verified for your scene.
+
+```json
+{"0": "cup_node", "1": "plate_node", "2": "pan_node"}
+```
+
+Run this **instead of step 4**. The demo wrapper writes a derived manifest in
+the output directory and leaves the input unchanged. Pass `--seed 42` explicitly
+because the wrapper defaults to 17.
+
+```bash
 bash scripts/demo.sh prepare \
-  --data-json assets/demo/real/raw/input.json \
-  --output-dir outputs/demo/prepared-with-gt \
-  --generate-training-gt \
-  --gt-mesh assets/demo/real/raw/scene.glb \
-  --gt-object-map assets/demo/real/raw/gt_object_map.json \
+  --data-json data/my_scenes/input.json \
+  --gt-mesh data/my_scenes/gt/scene_001.glb \
+  --gt-object-map data/my_scenes/gt_map.json \
+  --output-dir outputs/prepared-with-gt \
+  --seed 42 \
+  --sam3d-root "${SAM3D_ROOT}" \
+  --sam3d-config "${SAM3D_PIPELINE_CONFIG}" \
   --gaps-binary "${GAPS_MSHALIGN}" \
-  --gt-timeout 120
+  --generate-training-gt
 ```
 
-For multiple scenes, place `mesh_path` and inline `gt_object_map` in each raw
-manifest record and invoke `scripts/prepare.sh --generate-training-gt`, without
-the two single-scene `--gt-*` overrides. Registration writes new
-`target_poses.json` files and a training-ready `prepared_data.json`. It registers
-the GT scene and each object to the actual prepared geometry. Missing matches,
-failed/nonconverged registration, and invalid transforms fail the scene;
-inspect the status manifest and target diagnostics and visually review the
-registrations before using them as supervision. See
-[docs/DATA.md](docs/DATA.md#generate-training-gt) for the full contract.
+See [the GT data contract](docs/DATA.md#generate-training-gt) for validation rules.
 
 ## 3. Train and resume MOD
 
@@ -358,14 +472,14 @@ and a training summary. Use a new output directory for a new experiment.
 `--max-train-steps` counts total optimizer steps, including resumed steps.
 `--precision fp32|fp16|bf16` and `--seed` override their configuration values.
 
-After **successful target registration** in the preceding optional stage,
+After [preparation with training GT](#prepare-with-training-gt) succeeds,
 train directly from its new cache:
 
 ```bash
 bash scripts/train.sh \
   --config configs/demo_sam3d.yaml \
-  --data-json outputs/demo/prepared-with-gt/prepared_data.json \
-  --output-dir outputs/demo/training-from-raw \
+  --data-json outputs/prepared-with-gt/prepared_data.json \
+  --output-dir outputs/training-from-raw \
   --device cuda \
   --allow-legacy-pickle \
   --max-train-steps 2
@@ -397,7 +511,9 @@ overrides are resolved relative to the YAML directory; the explicit
 
 ## 4. Infer poses and export meshes
 
-Inference can run immediately with the bundled model, independently of training:
+Inference can run immediately with the bundled model, independently of training.
+That model only checks the workflow; its poses are not meaningful results (see
+[Bundled checkpoints](#bundled-checkpoints)).
 
 ```bash
 # For other data, replace --data-json; for your trained model, replace --checkpoint.
@@ -420,9 +536,9 @@ Run your newly trained checkpoint on the fresh raw-data cache with:
 
 ```bash
 bash scripts/infer.sh \
-  --checkpoint outputs/demo/training-from-raw/checkpoints/last.pt \
-  --data-json outputs/demo/prepared-with-gt/prepared_data.json \
-  --output-dir outputs/demo/inference-from-raw \
+  --checkpoint outputs/training-from-raw/checkpoints/last.pt \
+  --data-json outputs/prepared-with-gt/prepared_data.json \
+  --output-dir outputs/inference-from-raw \
   --device cuda \
   --allow-legacy-pickle \
   --export-meshes
@@ -433,6 +549,25 @@ Versioned `.pt` checkpoints store their model configuration and backend.
 For an old `model.pth`/`model_state_dict` checkpoint, additionally supply
 `--backend sam3d --model-config configs/pose_refiner_paper.yaml`, adjusting the
 configuration to match that checkpoint exactly.
+
+### Bundled checkpoints
+
+| File | Backend | What it is |
+|---|---|---|
+| `assets/demo/real/model.pt` | `sam3d` | Compact MOD trained for two steps on the demo scene (85 MB) |
+| `assets/demo/portable/model.pt` | `direct` | Tiny fixture for the CPU interface test (21 kB) |
+
+**Neither file is the ECCV paper checkpoint.** Use them only to check the
+workflow. The [release manifest](docs/release/manifest.json) identifies the
+paper MOD snapshot at optimizer step 2,000 by its size (336,133,558 bytes)
+and SHA-256. Check a candidate with `sha256sum model.pth` on Linux or
+`shasum -a 256 model.pth` on macOS. The full digest must match:
+
+```text
+aaf6e3fb5256ca7be8dd9f5472a85309b9194d868ea997e05556194f507ddf22
+```
+
+The paper checkpoint is still a [release item](#release-status).
 
 ## 5. Compute geometry metrics
 

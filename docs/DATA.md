@@ -133,11 +133,18 @@ Here mask labels `1` and `4` mean SAM3D object IDs `0` and `3`; `cup_node` and
 indices or filenames. Use the exact names from your scene and verify their
 mask correspondence. Neither node sorting nor nearest-neighbor guessing is
 used. A single merged mesh without separate object nodes is insufficient.
+`prepare.sh` reads `gt_object_map` only from the record itself, never from a
+separate file; only the single-scene `demo.sh --gt-object-map` option below
+takes a file. List the scene's node names before writing the map, as shown in
+[the README](../README.md#prepare-with-training-gt).
 
 ```bash
 bash scripts/prepare.sh \
   --data-json data/input_with_gt.json \
   --output-dir outputs/prepared-with-gt \
+  --seed 42 \
+  --sam3d-root "${SAM3D_ROOT}" \
+  --sam3d-config "${SAM3D_PIPELINE_CONFIG}" \
   --generate-training-gt \
   --gaps-binary /path/to/mshalign \
   --gt-timeout 120
